@@ -1,0 +1,40 @@
+# Everything that changes the meaning of a result. Edit = new fingerprints
+# = cohort recompute, so treat this file as a release artifact.
+#
+# A path is not a pin: S3 objects can be overwritten in place. Bucket
+# versioning is on and version_id is recorded for every mutable reference.
+
+[refs]
+genome = "GRCh38.p14/analysis-set"
+genome_version_id = "mBkPq0h8y1gQ2nR4"
+annotation = "ensembl-112/vep-112"
+population_af = "gnomad-4.1"
+pon = "s3://ref/pon/melanoma-v7.vcf.gz"
+pon_version_id = "7aTzL9cWdX3sV1nE"
+hla_db = "imgt-hla-3.57"
+mhc_model = "mhcflurry-2.1.0"   # Apache-2.0. netMHCpan is academic-licence only.
+codon_table = "human-hek293-v3"
+utr_library = "utr-v4"
+
+# Cohort artifacts are pinned like a reference genome, never wired in as a
+# live dependency — otherwise every new patient invalidates all the others.
+cohort_normalization = "cohortnorm-v7"
+
+[containers]
+# Digests, not tags. Tags move.
+sarek = "nfcore/sarek@sha256:9f3b1c0a4e8d2b7f6a5c3e1d9b8a7f6e5d4c3b2a1908f7e6d5c4b3a2918070f6e"
+rnaseq = "nfcore/rnaseq@sha256:1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
+optitype = "quay.io/biocontainers/optitype@sha256:5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+
+[thresholds]
+# Semantic: they change which antigens reach a patient.
+max_affinity_nm = 500.0
+min_expression_tpm = 1.0
+min_vaf = 0.05
+top_n = 20
+
+[execution]
+# NOT part of the fingerprint. Cost and speed only.
+cpus = 16
+memory_gb = 64
+spot = true
