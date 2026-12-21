@@ -92,15 +92,20 @@ for a stuck patient.
 ## Run it
 
 ```bash
-createdb datalake
-uv sync
-./manage.py migrate
-./manage.py createsuperuser
-./manage.py runserver          # admin at /
+docker compose up -d            # postgres:19 + django, migrations run on boot
+docker compose exec web ./manage.py createsuperuser
+open http://localhost:8000      # admin
 
-./manage.py materialize P047 genomics
-./manage.py materialize P047 genomics   # no-op: fingerprint unchanged
+docker compose exec web ./manage.py materialize P047 genomics
+docker compose exec web ./manage.py materialize P047 genomics   # no-op: fingerprint unchanged
 ```
+
+Without Docker: `uv sync && ./manage.py migrate && ./manage.py runserver`,
+pointing `PGHOST`/`PGUSER`/`PGPASSWORD` at your own Postgres.
+
+> Postgres 18+ moved the recommended mount to `/var/lib/postgresql` (data goes
+> into a version-named subdirectory so `pg_upgrade --link` works). Mounting the
+> old `/var/lib/postgresql/data` makes the container exit on first boot.
 
 ## Why any of this
 
