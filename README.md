@@ -4,6 +4,9 @@ Per-patient pipeline for a personalised mRNA cancer vaccine: sequencing in,
 antigen list and mRNA construct out, with enough provenance to answer an FDA
 question two years later.
 
+*`datalake` is a working title — there is no lake here; the subject is the
+provenance model.*
+
 ## The one idea
 
 A materialisation is identified by the **hash of everything that changes its
