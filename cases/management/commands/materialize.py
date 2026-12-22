@@ -14,7 +14,7 @@ from django.utils import timezone
 from cases.assets import ASSETS, PIPELINES
 from cases.bio import fingerprint, order
 from cases.models import Case, Materialization
-from cases.pins import load_pins
+from cases.pins import code_versions, load_pins
 
 PIPELINE_DIR = Path(__file__).resolve().parents[3] / "pipelines"
 
@@ -34,26 +34,26 @@ class Command(BaseCommand):
             raise CommandError(f"no case {subject_id!r}")
 
         pins = load_pins()
+        code = code_versions(p for a in ASSETS.values() for p in a.code_paths)
         targets = order(ASSETS) if asset == "all" else [asset]
         for target in targets:
-            self.one(case, target, pins, force)
+            self.one(case, target, pins, code, force)
 
-    def expected(self, case, asset, pins) -> str:
+    def expected(self, case, asset, pins, code) -> str:
+        # case.image.digest is recorded on the row, not hashed: it changes on
+        # every commit, so hashing it would restamp every asset for an edit
+        # anywhere. Code granularity comes from each asset's own code_paths.
         return fingerprint(
-            asset,
-            assets=ASSETS,
-            subject_id=case.subject_id,
-            image_digest=case.image.digest,
-            pins=pins,
+            asset, assets=ASSETS, subject_id=case.subject_id, pins=pins, code=code
         )
 
-    def one(self, case, asset, pins, force):
-        fp = self.expected(case, asset, pins)
+    def one(self, case, asset, pins, code, force):
+        fp = self.expected(case, asset, pins, code)
 
         # Upstreams must be materialised at exactly the fingerprint this one
         # was hashed against — otherwise we would build on a superseded result.
         for dep in ASSETS[asset].deps:
-            want = self.expected(case, dep, pins)
+            want = self.expected(case, dep, pins, code)
             if not case.materializations.filter(
                 asset=dep, fingerprint=want, status=Materialization.Status.OK
             ).exists():
@@ -91,7 +91,11 @@ class Command(BaseCommand):
         if result.returncode == 0:
             mat.status = Materialization.Status.OK
             mat.outdir = outdir
-            mat.metadata = {"pins_sha": case.pins_sha, "image": case.image.digest}
+            mat.metadata = {
+                "pins_sha": case.pins_sha,
+                "image": case.image.digest,
+                "code": {p: code[p] for p in ASSETS[asset].code_paths},
+            }
         else:
             mat.status = Materialization.Status.FAILED
             mat.error = result.stderr[-4000:]

@@ -16,7 +16,7 @@ from cases.bio import Asset
 
 ASSETS: dict[str, Asset] = {
     "genomics": Asset(
-        code_version="sarek-3.4.2",
+        code_paths=("pipelines/genomics.nf",),
         pins=(
             "refs.genome",
             "refs.genome_version_id",
@@ -30,7 +30,7 @@ ASSETS: dict[str, Asset] = {
         ),
     ),
     "antigens": Asset(
-        code_version="mhcflurry-2.1+rank-v4+cohortnorm-v7",
+        code_paths=("pipelines/antigens.nf", "cases/bio.py"),
         deps=("genomics",),
         pins=(
             "refs.hla_db",
@@ -43,7 +43,7 @@ ASSETS: dict[str, Asset] = {
         ),
     ),
     "construct": Asset(
-        code_version="design-v9",
+        code_paths=("pipelines/construct.nf", "cases/bio.py"),
         deps=("antigens",),
         pins=("refs.codon_table", "refs.utr_library"),
     ),

@@ -20,11 +20,17 @@ from graphlib import TopologicalSorter
 
 @dataclass(frozen=True)
 class Asset:
-    """One step. `pins` are dotted keys into pins.toml — an asset declares the
-    pins it actually reads, so changing the codon table does not invalidate
-    alignment."""
+    """One step.
 
-    code_version: str
+    `pins` are dotted keys into pins.toml and `code_paths` are the files this
+    asset is made of — an asset declares what it actually reads, so changing
+    the codon table does not invalidate alignment.
+
+    Both are derived, never hand-typed version strings: a `code_version = "v9"`
+    that someone forgets to bump is a stale result wearing a fresh fingerprint.
+    """
+
+    code_paths: tuple[str, ...]
     deps: tuple[str, ...] = ()
     pins: tuple[str, ...] = field(default_factory=tuple)
 
@@ -40,7 +46,7 @@ def _pin(pins: dict, dotted: str):
 
 
 def fingerprint(
-    asset: str, *, assets: dict[str, Asset], subject_id: str, image_digest: str, pins: dict
+    asset: str, *, assets: dict[str, Asset], subject_id: str, pins: dict, code: dict[str, str]
 ) -> str:
     """Hash of everything that changes the meaning of this result — including,
     recursively, the fingerprints of its upstreams.
@@ -49,18 +55,26 @@ def fingerprint(
     after `antigens` was recomputed, and silently ship a construct derived
     from an antigen list that no longer exists.
 
-    Execution parameters (cpus, memory, spot, retries) are deliberately absent:
-    they change cost and speed, never meaning. Fold them in and changing
-    instance type recomputes the whole cohort.
+    Two things are deliberately absent:
+
+    - Execution parameters (cpus, memory, spot, retries). They change cost and
+      speed, never meaning.
+    - The driver image digest. It changes on every commit, so hashing it would
+      restamp every asset for a one-character edit anywhere and defeat the
+      per-asset granularity this function exists for. The environment that can
+      actually change a result is the tool container, and that is a declared
+      pin. The driver digest is provenance — recorded on the row, not hashed.
     """
     a = assets[asset]
-    parts = [f"subject={subject_id}", f"image={image_digest}", f"code={a.code_version}"]
+    parts = [f"subject={subject_id}"]
+    for p in sorted(a.code_paths):
+        if p not in code:
+            raise ValueError(f"no code version for {p!r}")
+        parts.append(f"code:{p}={code[p]}")
     parts += [f"pin:{k}={_pin(pins, k)}" for k in sorted(a.pins)]
     parts += [
         f"dep:{d}="
-        + fingerprint(
-            d, assets=assets, subject_id=subject_id, image_digest=image_digest, pins=pins
-        )
+        + fingerprint(d, assets=assets, subject_id=subject_id, pins=pins, code=code)
         for d in sorted(a.deps)
     ]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
@@ -169,26 +183,34 @@ if __name__ == "__main__":
         "thresholds": {"max_affinity_nm": 500.0},
     }
     GRAPH = {
-        "genomics": Asset("sarek-3.4.2", pins=("refs.genome", "containers.sarek")),
+        "genomics": Asset(("genomics.nf",), pins=("refs.genome", "containers.sarek")),
         "antigens": Asset(
-            "rank-v4", deps=("genomics",), pins=("refs.mhc_model", "thresholds.max_affinity_nm")
+            ("antigens.nf",),
+            deps=("genomics",),
+            pins=("refs.mhc_model", "thresholds.max_affinity_nm"),
         ),
-        "construct": Asset("design-v9", deps=("antigens",), pins=("refs.utr_library",)),
+        "construct": Asset(("construct.nf",), deps=("antigens",), pins=("refs.utr_library",)),
     }
-    fp = lambda a, pins=PINS, graph=GRAPH: fingerprint(  # noqa: E731
-        a, assets=graph, subject_id="P047", image_digest="sha256:aaa", pins=pins
+    CODE = {"genomics.nf": "aaa", "antigens.nf": "bbb", "construct.nf": "ccc"}
+    fp = lambda a, pins=PINS, graph=GRAPH, code=CODE: fingerprint(  # noqa: E731
+        a, assets=graph, subject_id="P047", pins=pins, code=code
     )
 
     assert order(GRAPH) == ["genomics", "antigens", "construct"]
     base = {a: fp(a) for a in GRAPH}
     assert base == {a: fp(a) for a in GRAPH}, "must be deterministic"
 
-    # the cascade: bumping antigens must restamp construct too
-    g = copy.deepcopy(GRAPH)
-    g["antigens"] = Asset("rank-v5", deps=("genomics",), pins=GRAPH["antigens"].pins)
-    assert fp("genomics", graph=g) == base["genomics"], "upstream must not move"
-    assert fp("antigens", graph=g) != base["antigens"]
-    assert fp("construct", graph=g) != base["construct"], "CASCADE BROKEN"
+    # the cascade: editing antigens.nf must restamp construct too
+    c = CODE | {"antigens.nf": "bbb2"}
+    assert fp("genomics", code=c) == base["genomics"], "upstream must not move"
+    assert fp("antigens", code=c) != base["antigens"]
+    assert fp("construct", code=c) != base["construct"], "CASCADE BROKEN"
+
+    # editing a leaf must not restamp the expensive upstream
+    c = CODE | {"construct.nf": "ccc2"}
+    assert fp("genomics", code=c) == base["genomics"], "over-invalidation"
+    assert fp("antigens", code=c) == base["antigens"], "over-invalidation"
+    assert fp("construct", code=c) != base["construct"]
 
     # a pin only the leaf declares must not touch the expensive upstream
     p = copy.deepcopy(PINS)
@@ -198,10 +220,13 @@ if __name__ == "__main__":
     assert fp("construct", pins=p) != base["construct"]
 
     # declaration order is not meaning
-    g2 = dict(GRAPH)
-    g2["antigens"] = Asset(
-        "rank-v4", deps=("genomics",), pins=tuple(reversed(GRAPH["antigens"].pins))
-    )
+    g2 = GRAPH | {
+        "antigens": Asset(
+            ("antigens.nf",),
+            deps=("genomics",),
+            pins=tuple(reversed(GRAPH["antigens"].pins)),
+        )
+    }
     assert fp("antigens", graph=g2) == base["antigens"]
 
     try:
@@ -210,6 +235,13 @@ if __name__ == "__main__":
         assert "containers.sarek" in str(e)  # sorted() hits this key first
     else:
         raise AssertionError("missing pin must raise")
+
+    try:
+        fp("genomics", code={})
+    except ValueError as e:
+        assert "genomics.nf" in str(e)
+    else:
+        raise AssertionError("missing code version must raise")
 
     cands = [
         Candidate("SIINFEKL", "A*02:01", 12.0, 40.0, 0.4),

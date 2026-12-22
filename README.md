@@ -13,9 +13,9 @@ A materialisation is identified by the **hash of everything that changes its
 meaning** — and, recursively, by the fingerprints of its upstreams:
 
 ```
-genomics  = H(subject, image, code, declared pins)
-antigens  = H(subject, image, code, declared pins, fp(genomics))
-construct = H(subject, image, code, declared pins, fp(antigens))
+genomics  = H(subject, hash of its own files, declared pins)
+antigens  = H(subject, hash of its own files, declared pins, fp(genomics))
+construct = H(subject, hash of its own files, declared pins, fp(antigens))
 ```
 
 The chain is the point. With a flat hash, bumping the ranking model restamps
@@ -23,9 +23,11 @@ The chain is the point. With a flat hash, bumping the ranking model restamps
 from an antigen list that no longer exists. Nothing fails, nothing is logged,
 and the provenance record says `ok`.
 
-Each asset declares only the pins it reads, so tightening an affinity
-threshold restamps `antigens` and `construct` but leaves the expensive
-alignment alone:
+Each asset declares the pins it reads and the files it is made of, and both
+are derived rather than hand-typed — a `code_version = "v9"` string is only as
+good as the discipline to bump it, and forgetting leaves a stale result
+wearing a fresh fingerprint. So tightening an affinity threshold restamps
+`antigens` and `construct` but leaves the expensive alignment alone:
 
 ```
 max_affinity_nm 500 -> 250
@@ -81,6 +83,12 @@ pipelines/*.nf                   Nextflow
 | `refs/pins.toml` `[containers]` | the tools, by digest never by tag |
 | `refs/pins.toml` `[refs]` + `version_id` | what it runs against |
 | `Case.pins_sha` | the version of the world at intake |
+
+`Case.image` is recorded on every materialisation but deliberately **not
+hashed**: the driver image changes on every commit, so folding it in would
+restamp every asset for a one-character edit anywhere and defeat the
+granularity above. The environment that can actually change a result is the
+tool container, and that is a declared pin.
 
 All of them hang off the **case**, not off the deployment. A patient who
 started stage 1 three weeks ago finishes on the code they started with, and a
