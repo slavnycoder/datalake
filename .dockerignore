@@ -1,0 +1,7 @@
+.venv/
+.git/
+work/
+.nextflow*
+__pycache__/
+*.pyc
+.env

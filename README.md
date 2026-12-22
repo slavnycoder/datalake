@@ -137,8 +137,13 @@ docker compose exec web ./manage.py materialize P047 all        # upstream-first
 docker compose exec web ./manage.py materialize P047 genomics   # no-op: fingerprint unchanged
 ```
 
-Without Docker: `uv sync && ./manage.py migrate && ./manage.py runserver`,
-pointing `PGHOST`/`PGUSER`/`PGPASSWORD` at your own Postgres.
+Without Docker: `uv sync` once, then `uv run ./manage.py migrate` and
+`uv run ./manage.py runserver`, pointing `PGHOST`/`PGUSER`/`PGPASSWORD` at
+your own Postgres.
+
+The same gate CI runs: `uv run python cases/bio.py && uv run ./manage.py check
+&& uv run ruff check . && uv run ruff format --check .` — `uv.lock` is
+committed and CI syncs `--frozen`, so a dependency cannot drift in unnoticed.
 
 > Postgres 18+ moved the recommended mount to `/var/lib/postgresql` (data goes
 > into a version-named subdirectory so `pg_upgrade --link` works). Mounting the

@@ -6,12 +6,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      # --frozen: fail if uv.lock disagrees with pyproject.toml rather than
+      # silently resolving something else. A repo about pinning should pin.
+      - run: uv sync --frozen
       # Pure functions need no database. If this fails, nothing downstream is trustworthy.
-      - run: python3 cases/bio.py
-      - run: pip install --quiet "django>=5.0" "psycopg[binary]>=3.1"  # check loads the db backend
+      - run: uv run python cases/bio.py
       # Among other things, warns about a pin no asset declares.
-      - run: ./manage.py check
+      - run: uv run ./manage.py check
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
       # Golden-sample GIAB HG002 regression goes here, gated on a
       # real pipeline existing; it is what writes ValidatedImage rows.

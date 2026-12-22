@@ -73,8 +73,7 @@ def fingerprint(
         parts.append(f"code:{p}={code[p]}")
     parts += [f"pin:{k}={_pin(pins, k)}" for k in sorted(a.pins)]
     parts += [
-        f"dep:{d}="
-        + fingerprint(d, assets=assets, subject_id=subject_id, pins=pins, code=code)
+        f"dep:{d}=" + fingerprint(d, assets=assets, subject_id=subject_id, pins=pins, code=code)
         for d in sorted(a.deps)
     ]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]

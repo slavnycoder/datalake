@@ -31,7 +31,7 @@ class Command(BaseCommand):
         try:
             case = Case.objects.get(subject_id=subject_id)
         except Case.DoesNotExist:
-            raise CommandError(f"no case {subject_id!r}")
+            raise CommandError(f"no case {subject_id!r}") from None
 
         pins = load_pins()
         code = code_versions(p for a in ASSETS.values() for p in a.code_paths)
@@ -43,9 +43,7 @@ class Command(BaseCommand):
         # case.image.digest is recorded on the row, not hashed: it changes on
         # every commit, so hashing it would restamp every asset for an edit
         # anywhere. Code granularity comes from each asset's own code_paths.
-        return fingerprint(
-            asset, assets=ASSETS, subject_id=case.subject_id, pins=pins, code=code
-        )
+        return fingerprint(asset, assets=ASSETS, subject_id=case.subject_id, pins=pins, code=code)
 
     def one(self, case, asset, pins, code, force):
         fp = self.expected(case, asset, pins, code)
@@ -59,9 +57,12 @@ class Command(BaseCommand):
             ).exists():
                 raise CommandError(f"{case}/{dep}@{want} is not materialised — run it first")
 
-        if not force and case.materializations.filter(
-            asset=asset, fingerprint=fp, status=Materialization.Status.OK
-        ).exists():
+        if (
+            not force
+            and case.materializations.filter(
+                asset=asset, fingerprint=fp, status=Materialization.Status.OK
+            ).exists()
+        ):
             self.stdout.write(f"{case}/{asset}@{fp} already fresh")
             return
 
@@ -69,7 +70,7 @@ class Command(BaseCommand):
             with transaction.atomic():
                 mat = Materialization.objects.create(case=case, asset=asset, fingerprint=fp)
         except IntegrityError:
-            raise CommandError(f"{case}/{asset} is already running")
+            raise CommandError(f"{case}/{asset} is already running") from None
 
         outdir = f"s3://lake/{case.subject_id}/{asset}/{fp}"
         # Runs in whatever container is deployed. Production must
@@ -77,12 +78,18 @@ class Command(BaseCommand):
         # digest, or `docker run <digest>`), otherwise the image pin is only
         # recorded, not enforced. Deploy-level change, not a code one.
         cmd = [
-            "nextflow", "run", str(PIPELINE_DIR / PIPELINES[asset]),
+            "nextflow",
+            "run",
+            str(PIPELINE_DIR / PIPELINES[asset]),
             "-resume",
-            "--subject", case.subject_id,
-            "--outdir", outdir,
-            "--container", pins["containers"]["sarek"],
-            "-process.cpus", str(pins["execution"]["cpus"]),
+            "--subject",
+            case.subject_id,
+            "--outdir",
+            outdir,
+            "--container",
+            pins["containers"]["sarek"],
+            "-process.cpus",
+            str(pins["execution"]["cpus"]),
         ]
         self.stdout.write(" ".join(cmd))
         result = subprocess.run(cmd, capture_output=True, text=True)

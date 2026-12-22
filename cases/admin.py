@@ -23,9 +23,7 @@ class CaseAdmin(admin.ModelAdmin):
     def approve_antigens(self, request, queryset):
         # The human gate. A week-long pause between two jobs is a row in a
         # table, not a workflow engine.
-        n = queryset.filter(status=Case.Status.ANTIGENS_READY).update(
-            status=Case.Status.APPROVED
-        )
+        n = queryset.filter(status=Case.Status.ANTIGENS_READY).update(status=Case.Status.APPROVED)
         self.message_user(request, f"{n} approved")
 
 
