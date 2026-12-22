@@ -108,6 +108,13 @@ pain; add Dagster when the lake grows derived tables worth a catalogue. Not
 before — two orchestrators means two retry semantics and two places to look
 for a stuck patient.
 
+**A transactional outbox.** Output lands at
+`s3://lake/<subject>/<asset>/<fingerprint>`, so redelivering a launch rewrites
+the same bytes — at-least-once is already harmless, which is all an outbox
+buys. The first effect that is neither idempotent nor content-addressed earns
+one: send the CRO order twice and that is two batches of vaccine. One table,
+keyed by the fingerprint.
+
 ## Run it
 
 ```bash
