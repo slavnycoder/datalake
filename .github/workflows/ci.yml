@@ -10,7 +10,7 @@ jobs:
         with: {python-version: "3.12"}
       # Pure functions need no database. If this fails, nothing downstream is trustworthy.
       - run: python3 cases/bio.py
-      - run: pip install --quiet "django>=5.0"
+      - run: pip install --quiet "django>=5.0" "psycopg[binary]>=3.1"  # check loads the db backend
       # Among other things, warns about a pin no asset declares.
       - run: ./manage.py check
       # Golden-sample GIAB HG002 regression goes here, gated on a
