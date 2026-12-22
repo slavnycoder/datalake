@@ -4,6 +4,10 @@ on: [push, pull_request]
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # the floor requires-python claims, and the current release
+        python: ["3.11", "3.15"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -11,7 +15,7 @@ jobs:
           enable-cache: true
       # --frozen: fail if uv.lock disagrees with pyproject.toml rather than
       # silently resolving something else. A repo about pinning should pin.
-      - run: uv sync --frozen
+      - run: uv sync --frozen --python ${{ matrix.python }}
       # Pure functions need no database. If this fails, nothing downstream is trustworthy.
       - run: uv run python cases/bio.py
       # Among other things, warns about a pin no asset declares.
