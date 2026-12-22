@@ -7,23 +7,41 @@ question two years later.
 ## The one idea
 
 A materialisation is identified by the **hash of everything that changes its
-meaning** — patient inputs, pinned references, container digests, code
-version:
+meaning** — and, recursively, by the fingerprints of its upstreams:
 
-```python
-fingerprint(inputs=…, refs=…, containers=…, code_version=…)  # -> "a1b2c3d4e5f60718"
+```
+genomics  = H(subject, image, code, declared pins)
+antigens  = H(subject, image, code, declared pins, fp(genomics))
+construct = H(subject, image, code, declared pins, fp(antigens))
 ```
 
-Content addressing does three jobs that people normally buy an orchestrator for:
+The chain is the point. With a flat hash, bumping the ranking model restamps
+`antigens` while `construct` still looks fresh — and ships a construct derived
+from an antigen list that no longer exists. Nothing fails, nothing is logged,
+and the provenance record says `ok`.
+
+Each asset declares only the pins it reads, so tightening an affinity
+threshold restamps `antigens` and `construct` but leaves the expensive
+alignment alone:
+
+```
+max_affinity_nm 500 -> 250
+  genomics   same     12e9abc9d8427dcd
+  antigens   CHANGED  7c5cd44f245262f9
+  construct  CHANGED  ab5b31c5c0169de7
+```
+
+Content addressing then does four jobs people normally buy an orchestrator for:
 
 | Question | Answer |
 |---|---|
 | Already computed? | row lookup by fingerprint |
 | Stale? | computed fingerprint ≠ stored one |
+| Upstream ready? | dep's expected fingerprint has no `ok` row → refuse |
 | Duplicate launch? | partial unique index on `status='running'` |
 
-So there is no DAG engine here. There is a hash function, one table, and a
-management command.
+So there is no DAG engine here. There is `graphlib`, a dict of assets, a
+recursive hash, one table and a management command.
 
 ## Stack
 
@@ -40,6 +58,7 @@ Nothing else. No Dagster, no Airflow, no Celery, no Kubernetes, no Iceberg.
 
 ```
 cases/bio.py                     pure functions. no I/O, no ORM, no clock
+cases/assets.py                  the asset graph: deps + declared pins
 cases/models.py                  Case, Materialization, ValidatedImage
 cases/pins.py                    read refs/pins.toml
 cases/admin.py                   case view + the scientist approval gate
@@ -96,7 +115,7 @@ docker compose up -d            # postgres:19 + django, migrations run on boot
 docker compose exec web ./manage.py createsuperuser
 open http://localhost:8000      # admin
 
-docker compose exec web ./manage.py materialize P047 genomics
+docker compose exec web ./manage.py materialize P047 all        # upstream-first
 docker compose exec web ./manage.py materialize P047 genomics   # no-op: fingerprint unchanged
 ```
 

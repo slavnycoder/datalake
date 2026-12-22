@@ -1,7 +1,7 @@
 """The only place with side effects: subprocess, clock, database.
 
-Everything it decides is computed by cases.bio, which knows nothing about
-Django. Swapping this for Dagster or Temporal later touches this file only.
+Every decision is computed by cases.bio, which knows nothing about Django.
+Swapping this for Dagster or Temporal later touches this file only.
 """
 
 import subprocess
@@ -11,27 +11,20 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from cases.bio import fingerprint
+from cases.assets import ASSETS, PIPELINES
+from cases.bio import fingerprint, order
 from cases.models import Case, Materialization
 from cases.pins import load_pins
 
-PIPELINES = Path(__file__).resolve().parents[3] / "pipelines"
-
-# asset -> nextflow entrypoint. One line per asset is the whole "DAG" while
-# every asset is one-to-one per patient.
-ASSETS = {
-    "genomics": "genomics.nf",
-    "antigens": "antigens.nf",
-    "construct": "construct.nf",
-}
+PIPELINE_DIR = Path(__file__).resolve().parents[3] / "pipelines"
 
 
 class Command(BaseCommand):
-    help = "Materialise one asset for one case. Idempotent: a matching fingerprint is a no-op."
+    help = "Materialise an asset for a case. Idempotent: a matching fingerprint is a no-op."
 
     def add_arguments(self, parser):
         parser.add_argument("subject_id")
-        parser.add_argument("asset", choices=sorted(ASSETS))
+        parser.add_argument("asset", choices=[*sorted(ASSETS), "all"])
         parser.add_argument("--force", action="store_true", help="recompute even if fresh")
 
     def handle(self, *, subject_id, asset, force, **_):
@@ -41,29 +34,50 @@ class Command(BaseCommand):
             raise CommandError(f"no case {subject_id!r}")
 
         pins = load_pins()
-        fp = fingerprint(
-            inputs={"subject_id": case.subject_id, "thresholds": pins["thresholds"]},
-            refs=pins["refs"],
-            containers=pins["containers"],
-            code_version=f"{case.image.git_sha}:{asset}",
+        targets = order(ASSETS) if asset == "all" else [asset]
+        for target in targets:
+            self.one(case, target, pins, force)
+
+    def expected(self, case, asset, pins) -> str:
+        return fingerprint(
+            asset,
+            assets=ASSETS,
+            subject_id=case.subject_id,
+            image_digest=case.image.digest,
+            pins=pins,
         )
 
-        fresh = case.materializations.filter(
+    def one(self, case, asset, pins, force):
+        fp = self.expected(case, asset, pins)
+
+        # Upstreams must be materialised at exactly the fingerprint this one
+        # was hashed against — otherwise we would build on a superseded result.
+        for dep in ASSETS[asset].deps:
+            want = self.expected(case, dep, pins)
+            if not case.materializations.filter(
+                asset=dep, fingerprint=want, status=Materialization.Status.OK
+            ).exists():
+                raise CommandError(f"{case}/{dep}@{want} is not materialised — run it first")
+
+        if not force and case.materializations.filter(
             asset=asset, fingerprint=fp, status=Materialization.Status.OK
-        ).first()
-        if fresh and not force:
-            self.stdout.write(f"{subject_id}/{asset}@{fp} already fresh → {fresh.outdir}")
+        ).exists():
+            self.stdout.write(f"{case}/{asset}@{fp} already fresh")
             return
 
         try:
             with transaction.atomic():
                 mat = Materialization.objects.create(case=case, asset=asset, fingerprint=fp)
         except IntegrityError:
-            raise CommandError(f"{subject_id}/{asset} is already running")
+            raise CommandError(f"{case}/{asset} is already running")
 
         outdir = f"s3://lake/{case.subject_id}/{asset}/{fp}"
+        # Runs in whatever container is deployed. Production must
+        # dispatch INTO case.image.digest (AWS Batch job definition keyed by
+        # digest, or `docker run <digest>`), otherwise the image pin is only
+        # recorded, not enforced. Deploy-level change, not a code one.
         cmd = [
-            "nextflow", "run", str(PIPELINES / ASSETS[asset]),
+            "nextflow", "run", str(PIPELINE_DIR / PIPELINES[asset]),
             "-resume",
             "--subject", case.subject_id,
             "--outdir", outdir,
@@ -71,8 +85,8 @@ class Command(BaseCommand):
             "-process.cpus", str(pins["execution"]["cpus"]),
         ]
         self.stdout.write(" ".join(cmd))
-
         result = subprocess.run(cmd, capture_output=True, text=True)
+
         mat.finished_at = timezone.now()
         if result.returncode == 0:
             mat.status = Materialization.Status.OK
@@ -84,5 +98,5 @@ class Command(BaseCommand):
         mat.save()
 
         if mat.status == Materialization.Status.FAILED:
-            raise CommandError(f"{subject_id}/{asset} failed, see Materialization {mat.pk}")
+            raise CommandError(f"{mat} failed, see Materialization {mat.pk}")
         self.stdout.write(self.style.SUCCESS(f"{mat} → {outdir}"))

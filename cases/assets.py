@@ -1,0 +1,57 @@
+"""The asset graph. Declaration only — no logic, no I/O.
+
+This is the whole "DAG engine": a dict plus graphlib. Each asset lists the
+pins it actually reads, so a change to the UTR library does not invalidate
+alignment, and lists its upstreams, so a change to ranking does invalidate
+the construct built from it.
+
+Keep it one-to-one per patient. The day an asset needs "all patients" —
+cohort normalisation, a panel of normals — pin that artifact as a version in
+pins.toml instead (`cohort_normalization = "cohortnorm-v7"`) rather than
+wiring it in as a dependency. Live cohort edges mean every new patient
+invalidates every other one: semantically correct, operationally useless.
+"""
+
+from cases.bio import Asset
+
+ASSETS: dict[str, Asset] = {
+    "genomics": Asset(
+        code_version="sarek-3.4.2",
+        pins=(
+            "refs.genome",
+            "refs.genome_version_id",
+            "refs.annotation",
+            "refs.population_af",
+            "refs.pon",
+            "refs.pon_version_id",
+            "containers.sarek",
+            "containers.rnaseq",
+            "containers.optitype",
+        ),
+    ),
+    "antigens": Asset(
+        code_version="mhcflurry-2.1+rank-v4+cohortnorm-v7",
+        deps=("genomics",),
+        pins=(
+            "refs.hla_db",
+            "refs.mhc_model",
+            "refs.cohort_normalization",
+            "thresholds.max_affinity_nm",
+            "thresholds.min_expression_tpm",
+            "thresholds.min_vaf",
+            "thresholds.top_n",
+        ),
+    ),
+    "construct": Asset(
+        code_version="design-v9",
+        deps=("antigens",),
+        pins=("refs.codon_table", "refs.utr_library"),
+    ),
+}
+
+# nextflow entrypoint per asset
+PIPELINES = {
+    "genomics": "genomics.nf",
+    "antigens": "antigens.nf",
+    "construct": "construct.nf",
+}

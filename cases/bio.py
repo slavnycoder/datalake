@@ -10,27 +10,65 @@ Run the self-check:  python3 cases/bio.py
 from __future__ import annotations
 
 import hashlib
-import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from graphlib import TopologicalSorter
 
 # --------------------------------------------------------------------------
 # content addressing
 # --------------------------------------------------------------------------
 
 
-def fingerprint(*, inputs: dict, refs: dict, containers: dict, code_version: str) -> str:
-    """Identity of a computation = hash of everything that changes its meaning.
+@dataclass(frozen=True)
+class Asset:
+    """One step. `pins` are dotted keys into pins.toml — an asset declares the
+    pins it actually reads, so changing the codon table does not invalidate
+    alignment."""
 
-    Execution parameters (cpus, memory, spot vs on-demand, retries) are
-    deliberately NOT arguments. Mixing them in would invalidate a whole cohort
-    the day someone changes instance type.
+    code_version: str
+    deps: tuple[str, ...] = ()
+    pins: tuple[str, ...] = field(default_factory=tuple)
+
+
+def _pin(pins: dict, dotted: str):
+    cur = pins
+    for part in dotted.split("."):
+        try:
+            cur = cur[part]
+        except (KeyError, TypeError):
+            raise ValueError(f"no pin {dotted!r} in pins.toml") from None
+    return cur
+
+
+def fingerprint(
+    asset: str, *, assets: dict[str, Asset], subject_id: str, image_digest: str, pins: dict
+) -> str:
+    """Hash of everything that changes the meaning of this result — including,
+    recursively, the fingerprints of its upstreams.
+
+    The chain is the point. A flat hash lets `construct` keep looking fresh
+    after `antigens` was recomputed, and silently ship a construct derived
+    from an antigen list that no longer exists.
+
+    Execution parameters (cpus, memory, spot, retries) are deliberately absent:
+    they change cost and speed, never meaning. Fold them in and changing
+    instance type recomputes the whole cohort.
     """
-    payload = json.dumps(
-        {"inputs": inputs, "refs": refs, "containers": containers, "code": code_version},
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+    a = assets[asset]
+    parts = [f"subject={subject_id}", f"image={image_digest}", f"code={a.code_version}"]
+    parts += [f"pin:{k}={_pin(pins, k)}" for k in sorted(a.pins)]
+    parts += [
+        f"dep:{d}="
+        + fingerprint(
+            d, assets=assets, subject_id=subject_id, image_digest=image_digest, pins=pins
+        )
+        for d in sorted(a.deps)
+    ]
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def order(assets: dict[str, Asset]) -> list[str]:
+    """Upstream-first. Raises graphlib.CycleError on a cycle — free validation."""
+    return list(TopologicalSorter({k: set(v.deps) for k, v in assets.items()}).static_order())
 
 
 # --------------------------------------------------------------------------
@@ -123,15 +161,55 @@ def screen_motifs(mrna: str, forbidden: dict[str, str]) -> list[str]:
 # --------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    fp = dict(
-        inputs={"subject_id": "P047"},
-        refs={"genome": "GRCh38.p14"},
-        containers={"sarek": "sha256:9f3b"},
-        code_version="abc123",
+    import copy
+
+    PINS = {
+        "refs": {"genome": "GRCh38.p14", "mhc_model": "mhcflurry-2.1.0", "utr_library": "utr-v4"},
+        "containers": {"sarek": "sha256:9f3b"},
+        "thresholds": {"max_affinity_nm": 500.0},
+    }
+    GRAPH = {
+        "genomics": Asset("sarek-3.4.2", pins=("refs.genome", "containers.sarek")),
+        "antigens": Asset(
+            "rank-v4", deps=("genomics",), pins=("refs.mhc_model", "thresholds.max_affinity_nm")
+        ),
+        "construct": Asset("design-v9", deps=("antigens",), pins=("refs.utr_library",)),
+    }
+    fp = lambda a, pins=PINS, graph=GRAPH: fingerprint(  # noqa: E731
+        a, assets=graph, subject_id="P047", image_digest="sha256:aaa", pins=pins
     )
-    assert fingerprint(**fp) == fingerprint(**fp), "must be deterministic"
-    assert fingerprint(**{**fp, "code_version": "def456"}) != fingerprint(**fp)
-    assert fingerprint(**{**fp, "refs": {"genome": "GRCh37"}}) != fingerprint(**fp)
+
+    assert order(GRAPH) == ["genomics", "antigens", "construct"]
+    base = {a: fp(a) for a in GRAPH}
+    assert base == {a: fp(a) for a in GRAPH}, "must be deterministic"
+
+    # the cascade: bumping antigens must restamp construct too
+    g = copy.deepcopy(GRAPH)
+    g["antigens"] = Asset("rank-v5", deps=("genomics",), pins=GRAPH["antigens"].pins)
+    assert fp("genomics", graph=g) == base["genomics"], "upstream must not move"
+    assert fp("antigens", graph=g) != base["antigens"]
+    assert fp("construct", graph=g) != base["construct"], "CASCADE BROKEN"
+
+    # a pin only the leaf declares must not touch the expensive upstream
+    p = copy.deepcopy(PINS)
+    p["refs"]["utr_library"] = "utr-v5"
+    assert fp("genomics", pins=p) == base["genomics"], "over-invalidation"
+    assert fp("antigens", pins=p) == base["antigens"], "over-invalidation"
+    assert fp("construct", pins=p) != base["construct"]
+
+    # declaration order is not meaning
+    g2 = dict(GRAPH)
+    g2["antigens"] = Asset(
+        "rank-v4", deps=("genomics",), pins=tuple(reversed(GRAPH["antigens"].pins))
+    )
+    assert fp("antigens", graph=g2) == base["antigens"]
+
+    try:
+        fp("genomics", pins={"refs": {}, "containers": {}, "thresholds": {}})
+    except ValueError as e:
+        assert "containers.sarek" in str(e)  # sorted() hits this key first
+    else:
+        raise AssertionError("missing pin must raise")
 
     cands = [
         Candidate("SIINFEKL", "A*02:01", 12.0, 40.0, 0.4),
