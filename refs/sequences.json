@@ -1,0 +1,20 @@
+{
+  "_note": "Reference data for the construct step. The pins refs.codon_table and refs.utr_library name the version of this content; the file is the content itself. In production this ships inside the tool container, not the repo.",
+
+  "codon_table": {
+    "A": "GCC", "R": "CGG", "N": "AAC", "D": "GAC", "C": "UGC",
+    "Q": "CAG", "E": "GAG", "G": "GGC", "H": "CAC", "I": "AUC",
+    "L": "CUG", "K": "AAG", "M": "AUG", "F": "UUC", "P": "CCC",
+    "S": "AGC", "T": "ACC", "W": "UGG", "Y": "UAC", "V": "GUG"
+  },
+
+  "utr5": "GGGAAAUAAGAGAGAAAAGAAGAGUAAGAAGAAAUAUAAGAGCCACC",
+  "utr3": "UGAUAAUAGGCUGGAGCCUCGGUGGCCAUGCUUCUUGCCCCUUGGGCCUCCCCCCAGCCCCUCCUCCCCUUCCUGCACCCGUACCCCC",
+
+  "forbidden_motifs": {
+    "EcoRI": "GAAUUC",
+    "BamHI": "GGAUCC",
+    "poly_U": "UUUUUU",
+    "cryptic_splice_donor": "GUAAGU"
+  }
+}

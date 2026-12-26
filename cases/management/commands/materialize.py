@@ -4,6 +4,7 @@ Every decision is computed by cases.bio, which knows nothing about Django.
 Swapping this for Dagster or Temporal later touches this file only.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -16,7 +17,12 @@ from cases.bio import fingerprint, order
 from cases.models import Case, Materialization
 from cases.pins import code_versions, load_pins
 
-PIPELINE_DIR = Path(__file__).resolve().parents[3] / "pipelines"
+ROOT = Path(__file__).resolve().parents[3]
+PIPELINE_DIR = ROOT / "pipelines"
+
+# Where materialised outputs land. s3:// in production; a local directory by
+# default so the example runs without an account.
+LAKE = os.environ.get("DATALAKE_ROOT", str(ROOT / "lake"))
 
 
 class Command(BaseCommand):
@@ -45,17 +51,22 @@ class Command(BaseCommand):
         # anywhere. Code granularity comes from each asset's own code_paths.
         return fingerprint(asset, assets=ASSETS, subject_id=case.subject_id, pins=pins, code=code)
 
+    def outdir(self, case, asset, fp) -> str:
+        return f"{LAKE}/{case.subject_id}/{asset}/{fp}"
+
     def one(self, case, asset, pins, code, force):
         fp = self.expected(case, asset, pins, code)
 
         # Upstreams must be materialised at exactly the fingerprint this one
         # was hashed against — otherwise we would build on a superseded result.
+        upstream = {}
         for dep in ASSETS[asset].deps:
             want = self.expected(case, dep, pins, code)
             if not case.materializations.filter(
                 asset=dep, fingerprint=want, status=Materialization.Status.OK
             ).exists():
                 raise CommandError(f"{case}/{dep}@{want} is not materialised — run it first")
+            upstream[dep] = self.outdir(case, dep, want)
 
         if (
             not force
@@ -72,7 +83,7 @@ class Command(BaseCommand):
         except IntegrityError:
             raise CommandError(f"{case}/{asset} is already running") from None
 
-        outdir = f"s3://lake/{case.subject_id}/{asset}/{fp}"
+        outdir = self.outdir(case, asset, fp)
         # Runs in whatever container is deployed. Production must
         # dispatch INTO case.image.digest (AWS Batch job definition keyed by
         # digest, or `docker run <digest>`), otherwise the image pin is only
@@ -91,6 +102,19 @@ class Command(BaseCommand):
             "-process.cpus",
             str(pins["execution"]["cpus"]),
         ]
+        if upstream:
+            # Single-upstream chain. A fan-in would need named inputs, and the
+            # unpack below is what tells you so instead of silently dropping one.
+            (dep,) = upstream
+            cmd += ["--indir", upstream[dep]]
+
+        # Thresholds reach the pipeline from the same declaration that puts
+        # them in the fingerprint, so a run cannot use a value the hash does
+        # not cover.
+        for key in ASSETS[asset].pins:
+            group, _, name = key.partition(".")
+            if group == "thresholds":
+                cmd += [f"--{name}", str(pins["thresholds"][name])]
         self.stdout.write(" ".join(cmd))
         result = subprocess.run(cmd, capture_output=True, text=True)
 

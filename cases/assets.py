@@ -16,7 +16,8 @@ from cases.bio import Asset
 
 ASSETS: dict[str, Asset] = {
     "genomics": Asset(
-        code_paths=("pipelines/genomics.nf",),
+        # The fixture is code: it decides the output exactly as the script does.
+        code_paths=("pipelines/genomics.nf", "pipelines/example_variants.tsv"),
         pins=(
             "refs.genome",
             "refs.genome_version_id",
@@ -30,7 +31,11 @@ ASSETS: dict[str, Asset] = {
         ),
     ),
     "antigens": Asset(
-        code_paths=("pipelines/antigens.nf", "cases/bio.py"),
+        code_paths=(
+            "pipelines/antigens.nf",
+            "pipelines/bin/rank_antigens.py",
+            "cases/bio.py",
+        ),
         deps=("genomics",),
         pins=(
             "refs.hla_db",
@@ -43,7 +48,12 @@ ASSETS: dict[str, Asset] = {
         ),
     ),
     "construct": Asset(
-        code_paths=("pipelines/construct.nf", "cases/bio.py"),
+        code_paths=(
+            "pipelines/construct.nf",
+            "pipelines/bin/design_construct.py",
+            "refs/sequences.json",
+            "cases/bio.py",
+        ),
         deps=("antigens",),
         pins=("refs.codon_table", "refs.utr_library"),
     ),

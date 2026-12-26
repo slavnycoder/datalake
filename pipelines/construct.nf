@@ -1,21 +1,25 @@
 #!/usr/bin/env nextflow
 
 // mRNA construct design. The sequence assembly itself is cases/bio.py:
-// build_mrna, junction_kmers, screen_motifs - deterministic and unit tested.
+// build_mrna, junction_kmers, screen_motifs — deterministic and unit tested.
+// bin/design_construct.py is the I/O around them.
 
 nextflow.enable.dsl = 2
 
 params.subject   = null
+params.indir     = null  // outdir of the antigens asset
 params.outdir    = null
 params.container = null
+params.refs      = "${projectDir}/../refs/sequences.json"
 
 process DESIGN {
-    container params.container
     tag "${subject}"
     publishDir params.outdir, mode: 'copy'
 
     input:
     val subject
+    path candidates
+    path refs
 
     output:
     path "${subject}.mrna.fasta"
@@ -23,16 +27,22 @@ process DESIGN {
 
     script:
     """
-    # cases.bio.build_mrna over the approved candidates, then
-    # screen_motifs and junction_kmers as a release gate.
-    printf '>${subject}\\n' > ${subject}.mrna.fasta
-    printf '{"forbidden_motifs": [], "junction_kmers": []}\\n' > ${subject}.screen.json
+    design_construct.py \\
+        --candidates ${candidates} \\
+        --refs ${refs} \\
+        --subject ${subject} \\
+        --fasta ${subject}.mrna.fasta \\
+        --screen ${subject}.screen.json
     """
 }
 
 workflow {
-    if (!params.subject || !params.outdir) {
-        error "need --subject and --outdir"
+    if (!params.subject || !params.indir || !params.outdir) {
+        error "need --subject, --indir and --outdir"
     }
-    DESIGN(params.subject)
+    DESIGN(
+        params.subject,
+        file("${params.indir}/${params.subject}.candidates.tsv"),
+        file(params.refs),
+    )
 }
