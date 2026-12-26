@@ -69,7 +69,9 @@ cases/pins.py                    read refs/pins.toml
 cases/admin.py                   case view + the scientist approval gate
 cases/management/commands/       the only side effects
 refs/pins.toml                   references, container digests, thresholds
+refs/sequences.json              codon table, UTRs, forbidden motifs
 pipelines/*.nf                   Nextflow
+pipelines/bin/                   the step scripts the processes call
 ```
 
 `bio.py` imports nothing but the standard library. Run its self-check with
@@ -133,9 +135,13 @@ docker compose up -d            # postgres:19 + django, migrations run on boot
 docker compose exec web ./manage.py createsuperuser
 open http://localhost:8000      # admin
 
-docker compose exec web ./manage.py materialize P047 all        # upstream-first
-docker compose exec web ./manage.py materialize P047 genomics   # no-op: fingerprint unchanged
+uv run ./manage.py materialize P047 all        # upstream-first
+uv run ./manage.py materialize P047 genomics   # no-op: fingerprint unchanged
 ```
+
+The `web` image has no Nextflow on purpose — a Django container should not be
+running compute. Production dispatches into the pinned tool image; locally,
+run `materialize` where `nextflow` is on your PATH.
 
 Without Docker: `uv sync` once, then `uv run ./manage.py migrate` and
 `uv run ./manage.py runserver`, pointing `PGHOST`/`PGUSER`/`PGPASSWORD` at
@@ -148,6 +154,35 @@ committed and CI syncs `--frozen`, so a dependency cannot drift in unnoticed.
 > Postgres 18+ moved the recommended mount to `/var/lib/postgresql` (data goes
 > into a version-named subdirectory so `pg_upgrade --link` works). Mounting the
 > old `/var/lib/postgresql/data` makes the container exit on first boot.
+
+## The example runs
+
+`antigens` and `construct` compute for real through `cases/bio.py`. Two things
+are stand-ins, both marked in the source: `genomics` copies a fixture instead
+of running `nf-core/sarek` against GRCh38, and MHC affinity is a deterministic
+hash instead of `mhcflurry-predict`. Filtering, ranking, codon optimisation,
+assembly, motif and junction screening are the real code.
+
+```bash
+nextflow run pipelines/genomics.nf  --subject P047 --outdir lake/P047/genomics/demo
+nextflow run pipelines/antigens.nf  --subject P047 \
+    --indir lake/P047/genomics/demo --outdir lake/P047/antigens/demo \
+    --max_affinity_nm 500.0 --min_expression_tpm 1.0 --min_vaf 0.05 --top_n 20
+nextflow run pipelines/construct.nf --subject P047 \
+    --indir lake/P047/antigens/demo --outdir lake/P047/construct/demo
+```
+
+Four of eight example variants survive — two fail affinity, one expression,
+one VAF — and the construct comes out at 414 nt with a clean motif screen.
+`./manage.py materialize` runs the same thing, except it reads the thresholds
+from `pins.toml` and puts the fingerprint in the output path.
+
+No Nextflow on the host? Prefix each command with:
+
+```bash
+docker run --rm -u $(id -u):$(id -g) -v "$PWD:$PWD" -w "$PWD" \
+    -e NXF_HOME=/tmp/.nxf nextflow/nextflow:25.04.6
+```
 
 ## Why any of this
 
